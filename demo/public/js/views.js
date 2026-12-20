@@ -42,9 +42,29 @@ function examples() {
 // ---------- Library ----------
 const prefs = { topic: null, month: null, sort: "newest" };
 
+// The sample data's topics are shown under the names the real app uses for its collections.
+const COLLECTION_NAMES = { Family: "Family memories", Reflections: "Personal reflections", "Home & life": "Other" };
+export const collectionName = (topic) => COLLECTION_NAMES[topic] || topic;
+// Collections with counts, biggest first and "Other" last, like the app's sidebar.
+export function collectionList(lib) {
+  const counts = new Map();
+  for (const r of lib.recordings) counts.set(r.topic, (counts.get(r.topic) || 0) + 1);
+  const other = (t) => collectionName(t) === "Other";
+  return [...counts].map(([topic, count]) => ({ topic, name: collectionName(topic), count }))
+    .sort((a, b) => other(a.topic) - other(b.topic) || b.count - a.count || a.name.localeCompare(b.name));
+}
+// Keep the sidebar in step when a filter chip is used (the address changes without a page reload).
+function showCollection(topic) {
+  prefs.topic = topic;
+  const url = location.pathname + location.search + (topic ? `#/?c=${encodeURIComponent(topic)}` : "#/");
+  if (/^#\/?(\?|$)/.test(location.hash) || !location.hash) history.replaceState(null, "", url);
+  window.dispatchEvent(new Event("collection-change"));
+}
+
 export function libraryView(ctx, params) {
   const tag = params.get("tag");
   const recs = ctx.lib.recordings;
+  if (params.has("c")) prefs.topic = params.get("c"); else if (/^#\/?$/.test(location.hash)) prefs.topic = null;
   const banner = h("div", { class: "banner", role: "note" },
     h("span", {}, icons.info(16)),
     h("p", {}, h("strong", {}, "This is a demo. "), "Kasa Adaka is a searchable library for voice memos. Every recording here is fictional: scripts written for this demo and spoken by synthetic voices. Nothing is yours, and nothing is saved. Voice memos are personal, so the real app runs on your own computer and keeps your audio there. ",
@@ -63,8 +83,8 @@ export function libraryView(ctx, params) {
     const sort = h("select", { "aria-label": "Sort", onchange: (e) => { prefs.sort = e.target.value; draw(); } },
       [["newest", "Newest first"], ["oldest", "Oldest first"], ["longest", "Longest first"], ["shortest", "Shortest first"]].map(([v, t]) => h("option", { value: v, selected: prefs.sort === v }, t)));
     put(controls,
-      h("div", { class: "chips", role: "group", "aria-label": "Topic" }, chip("All", !prefs.topic, () => { prefs.topic = null; draw(); }),
-        topics.map((t) => chip(t, prefs.topic === t, () => { prefs.topic = prefs.topic === t ? null : t; draw(); }))),
+      h("div", { class: "chips", role: "group", "aria-label": "Topic" }, chip("All", !prefs.topic, () => { showCollection(null); draw(); }),
+        topics.map((t) => chip(collectionName(t), prefs.topic === t, () => { showCollection(prefs.topic === t ? null : t); draw(); }))),
       h("div", { class: "selects" }, tag ? h("a", { class: "pill", href: "#/", "aria-label": `Remove tag filter ${tag}` }, `Tag: ${tag} `, icons.x(12)) : null, month, sort));
   }
 
@@ -73,7 +93,7 @@ export function libraryView(ctx, params) {
     let list = recs.filter((r) => (!prefs.topic || r.topic === prefs.topic) && (!prefs.month || monthKey(r.recordedAt) === prefs.month) && (!tag || r.tags.includes(tag)));
     const by = { newest: (a, b) => b.recordedAt.localeCompare(a.recordedAt), oldest: (a, b) => a.recordedAt.localeCompare(b.recordedAt), longest: (a, b) => b.durationS - a.durationS, shortest: (a, b) => a.durationS - b.durationS }[prefs.sort];
     list = [...list].sort(by);
-    if (!list.length) { put(listBox, h("div", { class: "empty" }, h("p", {}, "No recordings match these filters."), h("button", { type: "button", class: "ghost", onclick: () => { prefs.topic = prefs.month = null; location.hash = "#/"; draw(); } }, "Clear filters"))); return; }
+    if (!list.length) { put(listBox, h("div", { class: "empty" }, h("p", {}, "No recordings match these filters."), h("button", { type: "button", class: "ghost", onclick: () => { showCollection(null); prefs.month = null; location.hash = "#/"; draw(); } }, "Clear filters"))); return; }
     const grouped = prefs.sort === "newest" || prefs.sort === "oldest";
     const rows = []; let last = null;
     for (const r of list) {
@@ -93,6 +113,11 @@ export function libraryView(ctx, params) {
       h("p", { class: "lede" }, "Search what you said, not what you named the file. Open a result and play the exact moment."),
       LIVE_DEMO_URL ? h("p", {}, h("a", { class: "primary tryit", href: LIVE_DEMO_URL, rel: "noopener" }, "Try it with your own audio ↗"), " ", h("span", { class: "muted small" }, "Opens the full app on a server: upload a short clip and watch it get transcribed and searchable.")) : null,
       sb.form, examples()),
+    h("section", { "aria-label": "Collections", class: "cards-block" },
+      h("h2", { class: "eyebrow ul", style: "margin-bottom:18px" }, "Collections"),
+      h("div", { class: "cards" }, collectionList(ctx.lib).filter((c) => c.name !== "Other").slice(0, 4).map((c, i) =>
+        h("a", { href: `#/?c=${encodeURIComponent(c.topic)}` },
+          h("span", { class: "n" }, String(i + 1).padStart(2, "0")), h("span", { class: "t" }, c.name), h("span", { class: "s" }, plural(c.count, "recording")))))),
     h("section", { "aria-label": "Recordings" },
       h("div", { class: "sechead" }, h("h2", { class: "eyebrow ul" }, "Recordings"), h("span", { class: "small muted" }, plural(recs.length, "fictional recording"))),
       controls, listBox));
@@ -104,7 +129,7 @@ function recordingRow(r) {
       h("span", { class: "row-title" }, r.title),
       h("span", { class: "row-sub" }, r.summary)),
     h("span", { class: "row-meta" },
-      h("span", { class: "chipline" }, r.topic),
+      h("span", { class: "chipline" }, collectionName(r.topic)),
       h("span", {}, dateText(r.recordedAt), " · ", lengthText(r.durationS)),
       h("span", { class: "orig", title: "The original file name" }, r.file)));
 }
@@ -163,7 +188,7 @@ function resultCard(ctx, res, i) {
   return h("li", { class: "result" },
     h("div", { class: "result-head" },
       h("a", { class: "result-title", href: `#/r/${r.id}` }, r.title),
-      h("div", { class: "result-meta" }, `${dateText(r.recordedAt)} · ${lengthText(r.durationS)} · ${r.topic}`)),
+      h("div", { class: "result-meta" }, `${dateText(r.recordedAt)} · ${lengthText(r.durationS)} · ${collectionName(r.topic)}`)),
     h("p", { class: "why" }, h("span", { class: "eyebrow" }, "Why it matched"), " ", res.why),
     h("ul", { class: "excerpts" }, res.segments.map((s) => h("li", {},
       h("button", { type: "button", class: "t", title: `Play from ${clock(s.start)}`, "aria-label": `Play from ${clock(s.start)}`, onclick: () => player.load(r, { t: s.start, play: true }) }, icons.play(11), " ", clock(s.start)),
@@ -207,7 +232,7 @@ export function recordingView(ctx, id, params) {
   const view = h("div", { class: "page rec" },
     h("a", { class: "back", href: "#/" }, icons.back(14), " Library"),
     h("div", { class: "rec-head" },
-      h("div", { class: "chipline" }, r.topic),
+      h("div", { class: "chipline" }, collectionName(r.topic)),
       h("h1", {}, r.title),
       h("p", { class: "muted" }, `${dateText(r.recordedAt)} · ${lengthText(r.durationS)}`)),
     h("div", { class: "rec-grid" },
